@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Experiment Analytics Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
+<style>
+  :root {
+    --blue: #4C72B0;
+    --red: #C44E52;
+    --green: #55A868;
+    --bg: #F7F7F9;
+    --card: #FFFFFF;
+    --text: #222222;
+    --muted: #666666;
+    --border: #E5E5E8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    padding: 28px 32px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+  }
+  header h1 {
+    margin: 0 0 4px;
+    font-size: 22px;
+  }
+  header p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .status-row {
+    display: flex;
+    gap: 12px;
+    padding: 16px 32px 0;
+    flex-wrap: wrap;
+  }
+  .pill {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .pill.ok { background: #E7F3EB; color: #2E7D42; }
+  .pill.flag { background: #FBEAEA; color: #B03A3A; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    gap: 20px;
+    padding: 24px 32px 40px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+  }
+  .card h2 {
+    font-size: 16px;
+    margin: 0 0 4px;
+  }
+  .card .sub {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 0 0 14px;
+  }
+  .metric-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 10px;
+  }
+  .metric {
+    font-size: 26px;
+    font-weight: 700;
+  }
+  .metric-label {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .sig-tag {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 6px;
+  }
+  .sig-yes { background: #FBEAEA; color: #B03A3A; }
+  .sig-no { background: #EEEEEE; color: #555555; }
+  canvas { max-width: 100%; }
+  .full-width { grid-column: 1 / -1; }
+  footer {
+    padding: 20px 32px 40px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Experiment Analytics Dashboard</h1>
+  <p>Two real randomized experiments, refreshed by run_analysis.py. Nothing here is fabricated after the fact.</p>
+</header>
+
+<div class="status-row" id="statusRow"></div>
+
+<div class="grid">
+
+  <div class="card">
+    <h2>Ecommerce landing page test</h2>
+    <p class="sub">Control (existing page) vs. treatment (new page), conversion rate</p>
+    <canvas id="conversionChart" height="220"></canvas>
+    <div id="conversionSummary" style="margin-top:14px; font-size:13px; color:var(--muted);"></div>
+  </div>
+
+  <div class="card">
+    <h2>Cookie Cats retention test</h2>
+    <p class="sub">Gate at level 30 vs. gate at level 40</p>
+    <canvas id="retentionChart" height="220"></canvas>
+    <div id="retentionSummary" style="margin-top:14px; font-size:13px; color:var(--muted);"></div>
+  </div>
+
+  <div class="card full-width">
+    <h2>Sequential monitoring: what daily checks would have shown</h2>
+    <p class="sub">Cumulative p-value recomputed at the end of each real calendar day of the test</p>
+    <canvas id="monitoringChart" height="110"></canvas>
+  </div>
+
+  <div class="card full-width">
+    <h2>Retention gap by engagement level</h2>
+    <p class="sub">Day 7 retention, gate_30 vs. gate_40, split by how many rounds the player played</p>
+    <canvas id="engagementChart" height="140"></canvas>
+  </div>
+
+</div>
+
+<footer>
+  Data: real logged results from a live ecommerce landing page test (294,478 visits) and the Cookie Cats mobile game
+  gate placement test (90,189 installs). See docs/data_dictionary.md for sources. Regenerate this dashboard's data by
+  running <code>python run_analysis.py</code> from the project root.
+</footer>
+
+<script>
+const DASHBOARD_DATA = /*__DASHBOARD_DATA__*/ null;
+
+async function loadDashboard() {
+  const data = DASHBOARD_DATA || await (await fetch('data.json')).json();
+
+  // status pills
+  const statusRow = document.getElementById('statusRow');
+  const srmEcom = data.srm.ecommerce;
+  const srmCats = data.srm.cookie_cats;
+  statusRow.innerHTML = `
+    <span class="pill ${srmEcom.flagged ? 'flag' : 'ok'}">Ecommerce SRM check: ${srmEcom.flagged ? 'flagged' : 'passed'} (p=${srmEcom.p_value.toFixed(3)})</span>
+    <span class="pill ${srmCats.flagged ? 'flag' : 'ok'}">Cookie Cats SRM check: ${srmCats.flagged ? 'flagged' : 'passed'} (p=${srmCats.p_value.toFixed(3)})</span>
+  `;
+
+  // conversion chart
+  const conv = data.ecommerce_conversion;
+  new Chart(document.getElementById('conversionChart'), {
+    type: 'bar',
+    data: {
+      labels: ['Control', 'Treatment'],
+      datasets: [{
+        data: [conv.control_rate * 100, conv.treatment_rate * 100],
+        backgroundColor: ['#4C72B0', '#C44E52'],
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: { y: { title: { display: true, text: 'Conversion rate (%)' } } }
+    }
+  });
+  document.getElementById('conversionSummary').innerHTML =
+    `p-value = ${conv.p_value.toFixed(3)} &middot; ` +
+    `<span class="sig-tag ${conv.significant ? 'sig-yes' : 'sig-no'}">${conv.significant ? 'SIGNIFICANT' : 'NOT SIGNIFICANT'}</span>` +
+    ` &middot; n = ${conv.control_n.toLocaleString()} / ${conv.treatment_n.toLocaleString()}`;
+
+  // retention chart
+  const r1 = data.cookie_cats.retention_1;
+  const r7 = data.cookie_cats.retention_7;
+  new Chart(document.getElementById('retentionChart'), {
+    type: 'bar',
+    data: {
+      labels: ['Day 1 retention', 'Day 7 retention'],
+      datasets: [
+        { label: 'gate_30', data: [r1.gate_30 * 100, r7.gate_30 * 100], backgroundColor: '#55A868' },
+        { label: 'gate_40', data: [r1.gate_40 * 100, r7.gate_40 * 100], backgroundColor: '#C44E52' },
+      ]
+    },
+    options: {
+      scales: { y: { title: { display: true, text: 'Retention rate (%)' } } }
+    }
+  });
+  document.getElementById('retentionSummary').innerHTML =
+    `Day 1 p=${r1.p_value.toFixed(3)} <span class="sig-tag ${r1.significant ? 'sig-yes' : 'sig-no'}">${r1.significant ? 'SIG' : 'NOT SIG'}</span> &middot; ` +
+    `Day 7 p=${r7.p_value.toFixed(4)} <span class="sig-tag ${r7.significant ? 'sig-yes' : 'sig-no'}">${r7.significant ? 'SIG' : 'NOT SIG'}</span>`;
+
+  // monitoring chart
+  const mon = data.monitoring;
+  new Chart(document.getElementById('monitoringChart'), {
+    type: 'line',
+    data: {
+      labels: mon.days,
+      datasets: [{
+        label: 'Cumulative p-value',
+        data: mon.cumulative_p_value,
+        borderColor: '#333333',
+        backgroundColor: 'rgba(0,0,0,0.04)',
+        tension: 0.15,
+        pointRadius: 3,
+      }]
+    },
+    options: {
+      scales: { y: { title: { display: true, text: 'Cumulative p-value' }, min: 0 } },
+      plugins: {
+        annotation: {},
+      }
+    }
+  });
+
+  // engagement chart
+  const eng = data.cookie_cats.by_engagement;
+  new Chart(document.getElementById('engagementChart'), {
+    type: 'bar',
+    data: {
+      labels: eng.bands,
+      datasets: [
+        { label: 'gate_30', data: eng.gate_30.map(v => v * 100), backgroundColor: '#55A868' },
+        { label: 'gate_40', data: eng.gate_40.map(v => v * 100), backgroundColor: '#C44E52' },
+      ]
+    },
+    options: {
+      scales: { y: { title: { display: true, text: 'Day 7 retention (%)' } } }
+    }
+  });
+}
+
+loadDashboard();
+</script>
+
+</body>
+</html>
